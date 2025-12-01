@@ -1,0 +1,233 @@
+
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Canlı Kurlar + Cüzdan (Harem Altın)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #111827;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --danger: #ef4444;
+    }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji","Segoe UI Emoji"; background: var(--bg); color: var(--text); }
+    header { padding: 24px; border-bottom: 1px solid #1f2937; display:flex; align-items:center; gap:24px; flex-wrap:wrap; }
+    .title { font-size: 20px; font-weight: 600; }
+    .total { font-size: 32px; font-weight: 700; color: var(--accent); }
+    .muted { color: var(--muted); font-size: 14px; }
+    .controls { display:flex; gap:16px; align-items:center; }
+    .card { background: var(--card); border: 1px solid #1f2937; border-radius: 12px; padding: 16px; margin: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #1f2937; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: #cbd5e1; font-weight: 600; font-size: 13px; }
+    .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+    .badge { display:inline-block; padding:4px 8px; border-radius:20px; background:#1f2937; color:#cbd5e1; font-size:12px; }
+    .error { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">Canlı Kurlar + Cüzdan (Harem Altın)</div>
+    <div class="controls">
+      <label class="muted">
+        Fiyat tipi:
+        <select id="priceType">
+          <option value="satis" selected>Satış (TRY)</option>
+          <option value="alis">Alış (TRY)</option>
+        </select>
+      </label>
+      <span class="muted">Güncelleme aralığı: 10 sn</span>
+      <span id="lastUpdate" class="badge">Son güncelleme: -</span>
+    </div>
+    <div style="margin-left:auto; text-align:right">
+      <div class="muted">Toplam Mevduat (TRY)</div>
+      <div id="totalValue" class="total">-</div>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <h2 style="margin-top:0">Cüzdanım</h2>
+      <table id="walletTable">
+        <thead>
+          <tr>
+            <th>Varlık</th>
+            <th>Miktar</th>
+            <th>Birim Fiyat (TRY)</th>
+            <th>Tutar (TRY)</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+        <tfoot>
+          <tr>
+            <th colspan="3" style="text-align:right">Toplam</th>
+            <th id="walletSubtotal">-</th>
+          </tr>
+        </tfoot>
+      </table>
+      <p class="muted" style="margin-top:8px">
+        *Varsayımlar: <strong>ALTIN</strong> (gram), <strong>AYAR22/Bilezik</strong> (gram), <strong>GUMUSTRY</strong> (gram), diğer sarrafiye kalemleri (adet), <strong>USDTRY/EURTRY</strong> (para birimi adedi).
+      </p>
+      <p id="errorMsg" class="error" style="display:none">Veri alınırken sorun oluştu; son başarılı veriler gösteriliyor.</p>
+    </section>
+
+    <section class="card">
+      <h2 style="margin-top:0">Canlı Piyasalar (Harem Altın)</h2>
+      <table id="ratesTable">
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Alış</th>
+            <th>Satış</th>
+            <th>Gün/Düşük/ Yüksek/ Kapanış</th>
+            <th>Veri Zamanı</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    const API_URL = "https://canlipiyasalar.haremaltin.com/tmp/altin.json?dil_kodu=tr";
+
+    // Cüzdanınız (miktarlar)
+    const WALLET = {
+      CEYREK_ESKI: 96,
+      ALTIN: 49,      // gram altın (GA/ALTIN)
+      AYAR22: 31,     // 22 ayar gram
+      YARIM_ESKI: 1,
+      TEK_ESKI: 8,
+      ATA_ESKI: 7,
+      EURTRY: 900,    // 900 EUR
+      USDTRY: 600,    // 600 USD
+      BILEZIK: 115,   // 22 ayar bilezik (gram) -> AYAR22 fiyatıyla değerlenir
+      GUMUSTRY: 1612  // gram gümüş (TRY)
+    };
+
+    let lastRates = null;
+    const priceSelect = document.getElementById('priceType');
+    priceSelect.addEventListener('change', () => renderAll(lastRates));
+
+    function fmtTRY(n) {
+      return n.toLocaleString('tr-TR', { style: 'currency', currency: 'TRY', maximumFractionDigits: 2 });
+    }
+    function fmtNum(n, digits = 4) {
+      return (typeof n === "number" ? n : parseFloat(n)).toLocaleString('tr-TR', { maximumFractionDigits: digits });
+    }
+
+    async function fetchRates() {
+      const resp = await fetch(API_URL, { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    }
+
+    function getPrice(rates, code, type) {
+      if (!rates || !rates.data || !rates.data[code]) return null;
+      const raw = rates.data[code][type];
+      const val = parseFloat(raw);
+      return Number.isFinite(val) ? val : null;
+    }
+
+    function renderWallet(rates) {
+      const tbody = document.querySelector('#walletTable tbody');
+      tbody.innerHTML = '';
+      const priceType = priceSelect.value; // "satis" or "alis"
+      let subtotal = 0;
+
+      // Haritalama: "BILEZIK" => AYAR22 fiyatı
+      const items = [
+        { code: 'CEYREK_ESKI', name: 'Çeyrek (Eski)', qty: WALLET.CEYREK_ESKI, unit: 'adet' },
+        { code: 'YARIM_ESKI',  name: 'Yarım (Eski)',   qty: WALLET.YARIM_ESKI,  unit: 'adet' },
+        { code: 'TEK_ESKI',    name: 'Tam (Eski)',     qty: WALLET.TEK_ESKI,    unit: 'adet' },
+        { code: 'ATA_ESKI',    name: 'Ata (Eski)',     qty: WALLET.ATA_ESKI,    unit: 'adet' },
+        { code: 'ALTIN',       name: 'Gram Altın',     qty: WALLET.ALTIN,       unit: 'gram' },
+        { code: 'AYAR22',      name: '22 Ayar (Gram)', qty: WALLET.AYAR22,      unit: 'gram' },
+        { code: 'AYAR22',      name: 'Bilezik (22 Ayar)', qty: WALLET.BILEZIK,  unit: 'gram' },
+        { code: 'GUMUSTRY',    name: 'Gümüş (Gram TRY)', qty: WALLET.GUMUSTRY,  unit: 'gram' },
+        { code: 'USDTRY',      name: 'USD',            qty: WALLET.USDTRY,      unit: 'adet' },
+        { code: 'EURTRY',      name: 'EUR',            qty: WALLET.EURTRY,      unit: 'adet' }
+      ];
+
+      for (const item of items) {
+        const unitPrice = getPrice(rates, item.code, priceType);
+        const lineTotal = unitPrice ? unitPrice * item.qty : 0;
+        subtotal += lineTotal;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${item.name} <span class="muted">(${item.code})</span></td>
+          <td>${fmtNum(item.qty, 2)} ${item.unit}</td>
+          <td>${unitPrice ? fmtTRY(unitPrice) : '<span class="muted">-</span>'}</td>
+          <td>${fmtTRY(lineTotal)}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      document.getElementById('walletSubtotal').textContent = fmtTRY(subtotal);
+      document.getElementById('totalValue').textContent = fmtTRY(subtotal);
+    }
+
+    function renderRatesTable(rates) {
+      const tbody = document.querySelector('#ratesTable tbody');
+      tbody.innerHTML = '';
+      if (!rates || !rates.data) return;
+
+      const rows = Object.entries(rates.data)
+        .sort(([a], [b]) => a.localeCompare(b));
+
+      for (const [code, obj] of rows) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td style="font-weight:600">${code}</td>
+          <td>${fmtNum(obj.alis)}</td>
+          <td>${fmtNum(obj.satis)}</td>
+          <td class="muted">${[
+            obj.dusuk ?? '-',
+            obj.yuksek ?? '-',
+            obj.kapanis ?? '-'
+          ].map(v => fmtNum(v)).join(' / ')}</td>
+          <td class="muted">${obj.tarih ?? '-'}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderMeta(rates) {
+      const last = rates?.meta?.tarih || '-';
+      document.getElementById('lastUpdate').textContent = `Son güncelleme: ${last}`;
+    }
+
+    function renderAll(rates) {
+      if (!rates) return;
+      renderWallet(rates);
+      renderRatesTable(rates);
+      renderMeta(rates);
+      document.getElementById('errorMsg').style.display = 'none';
+    }
+
+    async function refresh() {
+      try {
+        const data = await fetchRates();
+        lastRates = data;
+        renderAll(lastRates);
+      } catch (err) {
+        console.error(err);
+        // Hata durumunda son başarılı veriyle devam, kullanıcıya bilgi
+        document.getElementById('errorMsg').style.display = 'block';
+        if (lastRates) renderAll(lastRates);
+      }
+    }
+
+    // İlk yükleme ve 10 sn’lik periyodik güncelleme
+    refresh();
+    setInterval(refresh, 10_000);
+  </script>
+</body>
+</html>
